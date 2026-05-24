@@ -8,6 +8,11 @@ export async function POST(request) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
+    // Reject if image is still too large
+    if (imageBase64.length > 1_000_000) {
+      return NextResponse.json({ error: "Image too large. Please use a smaller image." }, { status: 413 });
+    }
+
     const apiKey = process.env.NVIDIA_API_KEY;
     if (!apiKey) {
       return NextResponse.json({ error: "API key not configured" }, { status: 500 });
@@ -21,23 +26,26 @@ JSON format:
 {
   "health_score": <integer 0-100, where 100 = perfect condition>,
   "overall_condition": "<one of: Excellent | Good | Fair | Poor | Critical>",
-  "summary": "<2-3 sentence executive summary>",
+  "summary": "<2-3 sentence executive summary of the structure's condition>",
   "defects": [
     {
-      "type": "<defect name>",
+      "type": "<defect name e.g. Longitudinal Cracking, Corrosion, Spalling, Pothole>",
       "severity": "<one of: Critical | High | Medium | Low>",
-      "description": "<specific observation>",
-      "location": "<where in the image>",
-      "action": "<recommended repair action>"
+      "description": "<specific observation, be technical and precise>",
+      "location": "<where in the image e.g. center-left, bottom edge, upper span>",
+      "action": "<recommended maintenance or repair action>"
     }
   ],
-  "priority_action": "<single most urgent action>",
+  "priority_action": "<single most urgent action to take immediately>",
   "estimated_risk": "<one of: Immediate | Short-term | Long-term | Monitoring Only>",
-  "inspection_notes": "<additional technical notes>",
+  "inspection_notes": "<additional technical notes for the engineer>",
   "maintenance_urgency": "<one of: Emergency | Urgent | Scheduled | Routine>"
-}`;
+}
 
-    const imageUrl = `data:${mimeType};base64,${imageBase64}`;
+If no defects are visible, return empty defects array with health_score above 80.
+Be specific and technical. Reference Indian standards (IRC, IS codes) where relevant.`;
+
+    const imageUrl = `data:${mimeType || "image/jpeg"};base64,${imageBase64}`;
 
     const response = await fetch(
       "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -53,14 +61,8 @@ JSON format:
             {
               role: "user",
               content: [
-                {
-                  type: "text",
-                  text: prompt,
-                },
-                {
-                  type: "image_url",
-                  image_url: { url: imageUrl },
-                },
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: imageUrl } },
               ],
             },
           ],
@@ -73,8 +75,8 @@ JSON format:
 
     if (!response.ok) {
       const err = await response.text();
-      console.error("NVIDIA API error:", err);
-      return NextResponse.json({ error: "NVIDIA API error. Check your API key." }, { status: 502 });
+      console.error("API error:", err);
+      return NextResponse.json({ error: "Analysis service error. Please try again." }, { status: 502 });
     }
 
     const data = await response.json();
